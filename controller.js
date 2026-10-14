@@ -15,6 +15,7 @@ export const createOrder = catchAsync(async (req, res, next) => {
 
   const token = req.headers.authorization;
 
+  // 1. Fetch Cart
   const response = await axios.get(
     `${process.env.CART_SERVICE_URL}/api/v1/carts`,
     {
@@ -30,6 +31,7 @@ export const createOrder = catchAsync(async (req, res, next) => {
     return next(new AppError('Cannot create an order with an empty cart', 400));
   }
 
+  // 2. Fetch User Details
   const userResponse = await axios.get(
     `${process.env.USER_SERVICE_URL}/api/v1/users/${req.user.id}`,
     {
@@ -41,6 +43,26 @@ export const createOrder = catchAsync(async (req, res, next) => {
 
   const user = userResponse.data.data.user;
 
+  for (const item of cart.items) {
+    try {
+      await axios.patch(
+        `${process.env.PRODUCT_SERVICE_URL}/api/v1/products/${item.product}/decrease-stock`,
+        { quantity: item.quantity },
+        {
+          headers: {
+            Authorization: token,
+          },
+        },
+      );
+    } catch (error) {
+      const errorMessage =
+        error.response?.data?.message ||
+        `Failed to reduce stock for product: ${item.name}`;
+      return next(new AppError(errorMessage, 400));
+    }
+  }
+
+  // 4. Create Order
   const orderID = `OR-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
   const order = await Order.create({
@@ -54,6 +76,7 @@ export const createOrder = catchAsync(async (req, res, next) => {
     orderID: orderID,
   });
 
+  // 5. Clear Cart after successful order
   await axios.delete(`${process.env.CART_SERVICE_URL}/api/v1/carts`, {
     headers: {
       Authorization: token,
@@ -86,7 +109,10 @@ export const getMyOrder = catchAsync(async (req, res, next) => {
 });
 
 export const getOrders = catchAsync(async (req, res, next) => {
-  const features = new APIFeatures(Order.find(), req.query)
+  const features = new APIFeatures(
+    Order.find({ paymentStatus: 'paid' }),
+    req.query,
+  )
     .filter()
     .search()
     .sort();
@@ -263,6 +289,7 @@ export const confirmDelivery = catchAsync(async (req, res, next) => {
   });
 });
 
+// In order-service controllers/orderController.js
 export const cancelOrder = catchAsync(async (req, res, next) => {
   const order = await Order.findById(req.params.orderId);
 
@@ -274,7 +301,35 @@ export const cancelOrder = catchAsync(async (req, res, next) => {
     return next(new AppError('This order cannot be cancelled', 400));
   }
   if (order.orderStatus === 'cancelled') {
-    return next(new AppError('This order already cancelled', 400));
+    return next(new AppError('This order is already cancelled', 400));
+  }
+
+  // Optional check if you track payment status (e.g., order.isPaid === true)
+  // If you only want stock returned for unpaid/active cancellations:
+  if (order.paymentStatus === 'paid') {
+    return next(new AppError('Paid order cannot be cancelled', 400));
+  }
+
+  const token = req.headers.authorization;
+
+  // Restore stock for each item in the order
+  for (const item of order.items) {
+    try {
+      await axios.patch(
+        `${process.env.PRODUCT_SERVICE_URL}/api/v1/products/${item.product}/increase-stock`,
+        { quantity: item.quantity },
+        {
+          headers: {
+            Authorization: token,
+          },
+        },
+      );
+    } catch (error) {
+      console.error(
+        `Failed to restore stock for product ${item.product}:`,
+        error.message,
+      );
+    }
   }
 
   order.orderStatus = 'cancelled';

@@ -1,4 +1,6 @@
-import dotenv from 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config();
+
 import app from './app.js';
 import connectDB from './dev-data/db.js';
 import { connectRabbitMQ } from './utils/rabbitmq.js';

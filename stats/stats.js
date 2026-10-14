@@ -1,3 +1,4 @@
+import { getAllReviews } from '../helpers/reviewsService.js';
 import Order from '../model.js';
 import catchAsync from '../utils/catchAsync.js';
 import axios from 'axios';
@@ -238,8 +239,8 @@ export const getMonthlySales = catchAsync(async (req, res, next) => {
       $match: {
         paymentStatus: 'paid',
         createdAt: {
-          $gte: new Date(`${currentYear}-01-01`),
-          $lt: new Date(`${currentYear + 1}-01-01`),
+          $gte: new Date(Date.UTC(currentYear, 0, 1)),
+          $lt: new Date(Date.UTC(currentYear + 1, 0, 1)),
         },
       },
     },
@@ -253,6 +254,7 @@ export const getMonthlySales = catchAsync(async (req, res, next) => {
         orders: {
           $sum: 1,
         },
+        sales: { $sum: '$totalPrice' },
       },
     },
 
@@ -284,6 +286,7 @@ export const getMonthlySales = catchAsync(async (req, res, next) => {
     return {
       month,
       orders: found?.orders || 0,
+      sales: found?.sales || 0,
     };
   });
 
@@ -308,37 +311,26 @@ export const getTopSellingProducts = catchAsync(async (req, res, next) => {
         },
       },
     },
-
     {
       $unwind: '$items',
     },
-
     {
       $group: {
         _id: '$items.product',
-
         quantitySold: {
           $sum: '$items.quantity',
         },
-
         totalAmountSold: {
           $sum: '$items.totalPrice',
         },
       },
     },
-
     {
-      $sort: {
-        quantitySold: -1,
-      },
+      $sort: { quantitySold: -1 },
     },
-
-    {
-      $limit: limit,
-    },
+    { $limit: limit },
   ]);
 
-  // No products sold
   if (!topSellingProducts.length) {
     return res.status(200).json({
       status: 'success',
@@ -349,8 +341,24 @@ export const getTopSellingProducts = catchAsync(async (req, res, next) => {
     });
   }
 
-  const productsWithNames = await Promise.all(
+  const reviews = (await getAllReviews()) || [];
+
+  const productsWithNamesAndReviews = await Promise.all(
     topSellingProducts.map(async (item) => {
+      const productId = item._id ? item._id.toString() : '';
+
+      const productReviews = reviews.filter(
+        (review) =>
+          review && review.product && review.product.toString() === productId,
+      );
+
+      const ratingsQuantity = productReviews.length;
+      const averageRating =
+        ratingsQuantity > 0
+          ? productReviews.reduce((sum, review) => sum + review.rating, 0) /
+            ratingsQuantity
+          : 0;
+
       try {
         const response = await axios.get(
           `${process.env.PRODUCT_SERVICE_URL}/api/v1/products/${item._id}`,
@@ -359,24 +367,40 @@ export const getTopSellingProducts = catchAsync(async (req, res, next) => {
         const product = response.data.data.product;
 
         return {
-          productId: item._id,
-          name: product.name,
+          _id: item._id,
+          images: product.images || [],
+          name: product.name || 'Unknown Product',
           quantitySold: item.quantitySold,
           totalAmountSold: item.totalAmountSold,
+          reviews: productReviews,
+          ratingsQuantity,
+          averageRating: Number(averageRating.toFixed(1)),
         };
       } catch (error) {
-        return null;
+        console.error(
+          `Failed to fetch details for product ${item._id}, returning fallback object:`,
+          error.message,
+        );
+
+        return {
+          _id: item._id,
+          images: [],
+          name: 'Product Details Unavailable',
+          quantitySold: item.quantitySold,
+          totalAmountSold: item.totalAmountSold,
+          reviews: productReviews,
+          ratingsQuantity,
+          averageRating: Number(averageRating.toFixed(1)),
+        };
       }
     }),
   );
 
-  const validProducts = productsWithNames.filter(Boolean);
-
   res.status(200).json({
     status: 'success',
-    results: validProducts.length,
+    results: productsWithNamesAndReviews.length,
     data: {
-      topSellingProducts: validProducts,
+      topSellingProducts: productsWithNamesAndReviews,
     },
   });
 });

@@ -35,7 +35,7 @@ router.route('/admin/analytics/monthly-sales').get(protect, getMonthlySales);
 
 router
   .route('/admin/analytics/top-selling-products')
-  .get(protect, getTopSellingProducts);
+  .get(getTopSellingProducts);
 
 router.route('/:id').get(protect, getOrder);
 
@@ -51,8 +51,6 @@ router.route('/admin/:orderId/ship').patch(protect, shipOrder);
 
 router.route('/:orderId/confirm-delivery').patch(protect, confirmDelivery);
 
-router
-  .route('/:orderId/cancel')
-  .patch(protect, restrictTo('customer'), cancelOrder);
+router.route('/:orderId/cancel').patch(protect, cancelOrder);
 
 export default router;
