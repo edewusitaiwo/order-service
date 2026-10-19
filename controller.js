@@ -304,8 +304,6 @@ export const cancelOrder = catchAsync(async (req, res, next) => {
     return next(new AppError('This order is already cancelled', 400));
   }
 
-  // Optional check if you track payment status (e.g., order.isPaid === true)
-  // If you only want stock returned for unpaid/active cancellations:
   if (order.paymentStatus === 'paid') {
     return next(new AppError('Paid order cannot be cancelled', 400));
   }
